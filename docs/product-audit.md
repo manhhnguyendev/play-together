@@ -4250,3 +4250,83 @@ Quét cả app bằng chính bộ quét đó tìm thêm hai điểm cùng loại
   `queryKeys.unActiveBalances` và `queryKeys.allGames`; restore → PASS. Lần chạy đầu của chính cổng này
   từng FAIL-KHÔNG-PHÁT-HIỆN (parse cắt nhầm ở `() =>`), và control là thứ bắt nó quay lại.
 - Gate: `npx tsc --noEmit` sạch, `npx expo lint` sạch, `npx jest` 13 suites / 97 tests xanh.
+
+## 65. #161–#164 — tiền, luồng, lỗi biểu mẫu và accessibility (R18-B đến R18-E)
+
+**Phạm vi**: hoàn tất tuần tự #161 → #164 trong FE hiện hành, giữ Expo Router, React Query và API v2;
+không tạo dữ liệu tài khoản để ép UI vào trạng thái có nội dung. #128 vẫn tạm dừng. Không commit/push
+trong phạm vi này.
+
+### 65.1 #161 — tiền phải nói đúng số, đúng trạng thái và đúng thời điểm
+
+- `features/orders/status.ts` thêm `orderMoneyBreakdown`: tách `not_charged`, `held`, `settled`,
+  `partially_settled`, `refunded`; giá đặt thuê, phần dịch vụ đã quyết toán, phí nền tảng, tiền người chơi
+  nhận và tiền hoàn không còn bị trộn thành một con số.
+- `OrderMoneySummary` hiển thị cùng bóc tách đó trên màn đơn. Đơn đóng trước khi giữ tiền không còn
+  phải chịu phí; tiền đang giữ/đang đối soát được ghi rõ là chưa phải thu nhập đã về ví.
+- `withdraw.tsx` dùng `withdrawalRequestMessage(request.status)`: tạo yêu cầu rút không bao giờ được
+  thông báo là rút thành công; yêu cầu đang chờ, đã duyệt, đã từ chối hoặc đã trả ví có trạng thái riêng.
+- Countdown hết giờ có trạng thái cuối; thống kê ghi rõ đơn vị, kỳ thống kê và trạng thái rỗng.
+- Số dư khả dụng và tiền đang chờ về ví tiếp tục dùng một nguồn dữ liệu, không lấy số dự kiến trên đơn
+  đã đóng làm thu nhập thực.
+
+### 65.2 #162 — một việc một luồng, không gộp mô hình dữ liệu
+
+- Mật khẩu dùng chung `validators.ts`: đăng ký/đổi mật khẩu 8–72 ký tự, đăng nhập 1–72; quy tắc hiển
+  thị và quy tắc kiểm tra không còn lệch 8–30 so với backend.
+- Game yêu thích và sở thích vẫn là hai mô hình/luồng riêng; không gộp endpoint chỉ để giảm số màn.
+- `manage-hiring.tsx` chỉ còn một thao tác lưu cho cấu hình nhận thuê; không lưu trùng kỹ năng/giờ online.
+- Sửa giờ online cho phép chọn lại ngày; danh mục rỗng có hành động đi tiếp thay vì kẹt ở màn trống.
+- Quyên góp xong quay về màn tổ chức từ thiện; query thiếu tham số bị `enabled: false` thay vì retry vô nghĩa.
+- `deepLink.ts` là nơi quyết định route đơn duy nhất: đơn đã hẹn/chờ đối soát vào `end-order`, đơn đang
+  chạy vào `hiring-stage`, còn lại vào `history`; danh sách lịch sử và notification dùng cùng quy tắc.
+
+### 65.3 #163 — lỗi người dùng sửa được nằm đúng chỗ
+
+- `ApiError` giữ metadata validation từ cả `details.errors` và `errors: Record<string, string[]>`;
+  `apiValidationField` chỉ gán field khi có `code === 'validation_failed'` và token field khớp DTO.
+- Lỗi local/validation hiện inline tại `TextField`, `SelectField`, `DatePickerField`, radio/checkbox
+  group hoặc section liên quan. Toast chỉ còn cho thành công, lỗi mạng/server/global và lỗi nghiệp vụ
+  không thuộc một field.
+- Áp dụng cho đăng nhập, đăng ký/OTP, hoàn tất hồ sơ, đổi mật khẩu, hồ sơ cá nhân, feedback, báo cáo,
+  gửi yêu cầu thuê, nạp/rút, quyên góp, giờ online, kỹ năng/sở thích, kết thúc sớm, đánh giá,
+  huỷ/từ chối đơn và chat.
+- Huỷ/từ chối đơn giữ nguyên lý do khi request lỗi; lỗi 409 nghiệp vụ không bị nuốt vào nhánh validation.
+- Chat chỉ đưa validation thật vào field; `cannot_message_self` và `user_not_active` vẫn là lỗi nghiệp vụ.
+- Giới hạn nhập được đối chiếu backend, gồm mật khẩu 72, tên 100, feedback 2.000 ký tự, báo cáo 500,
+  đánh giá 500 và tối đa 10 ảnh hồ sơ.
+
+### 65.4 #164 — vùng chạm, semantics và trạng thái không bị bịa
+
+- Chip tương tác, A–Z filter, preset giá, icon action, link auth và action dày đạt ≥44dp; chip chỉ để đọc
+  chuyển thành `View`, không còn Pressable vô dụng bị coi là disabled.
+- Checkbox/Chip/radio/switch phát hành trạng thái web thật (`aria-checked`, `aria-pressed`) thay vì chỉ
+  dựa vào `accessibilityState`; picker ngày/tháng/năm và select có radiogroup có tên.
+- `manage-hiring` bỏ `Switch` lồng trong `Pressable`, chỉ còn một control `switch` 52×44; thiếu kỹ năng
+  là lỗi tại section kỹ năng, không khoá công tắc.
+- Notification không mặc định số chưa đọc về 0 khi chưa tải; có trạng thái đang tải, lỗi + thử lại, đã
+  đọc tất cả, và mỗi hàng đọc được tiêu đề, nội dung, ngày, trạng thái chưa đọc.
+- Tab có một nhãn authoritative; icon trang trí bị ẩn khỏi accessibility tree. Chat nói rõ người gửi;
+  behavior meter công bố min/max/now; giá, số điểm và metadata trong hàng hẹp được giới hạn một dòng.
+- Các lựa chọn độc quyền có tên nhóm: cách sắp xếp/trạng thái filter, giới tính, lý do kết thúc sớm
+  và lý do báo cáo. Nút Đăng xuất có trạng thái pending thật; OTP/TIẾP TỤC không bị vô hiệu hoá chỉ vì
+  thiếu bước trước.
+
+### 65.5 Bằng chứng kiểm chứng
+
+- Jest toàn FE: **22 suites / 166 tests xanh**. Lint và `tsc --noEmit` đều exit 0.
+- Render thật ở 375×812, không ghi dữ liệu nghiệp vụ: `/filter` (A–Z 44×44, hai radiogroup),
+  `/notifications` (action 44dp, nhãn hàng đầy đủ, chặn API unread-count cho thấy lỗi + retry rồi hồi phục),
+  `/user-profile` (ba radiogroup ngày/tháng/năm, mỗi ô 44dp), `/feedback-create` (select ba option 52dp),
+  `/end-order-early` và `/report` (đúng một radio checked), `/manage-hiring` (một switch 52×44, pointer
+  bật/tắt được, không nested switch, 0 write), `/behavior-history` (empty state thật), `/personal`
+  (hàng tiền chờ 44dp, không tràn).
+- Negative control: đổi tạm `aria-checked={checked}` thành `aria-checked={false}` trong `Checkbox.tsx`
+  → test accessibility FAIL đúng dòng 12; khôi phục → SHA-256 trùng `4cc48fd754e03f90d50076b51b79c16ad5e1414f891af09a65da2cd163c043fc`
+  và 22/22 test accessibility xanh lại.
+- Probe `/manage-hiring` từng thấy màn lỗi “Requiring unknown module 59”; log xác nhận tiến trình Metro
+  đã dừng. Khởi động lại với cache sạch và API local override, route render bình thường, 0 runtime exception.
+- Chưa render được trạng thái có dữ liệu của hàng kỹ năng/giờ online (tài khoản không có), hàng thay đổi
+  điểm behavior (không có lịch sử), rating chỉnh sửa (không có đơn `canRate`), chat có tin nhắn và
+  complete-register (không có draft thật). Không tạo dữ liệu để bù các trạng thái này; semantics tương ứng
+  được bảo vệ bằng source-contract test.
