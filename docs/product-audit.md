@@ -4330,3 +4330,146 @@ trong phạm vi này.
   điểm behavior (không có lịch sử), rating chỉnh sửa (không có đơn `canRate`), chat có tin nhắn và
   complete-register (không có draft thật). Không tạo dữ liệu để bù các trạng thái này; semantics tương ứng
   được bảo vệ bằng source-contract test.
+
+---
+
+## 66. Cluster mẫu ~5.800 dòng, admin dùng một bộ icon, và dashboard so sánh được hai kỳ (R20–R22)
+
+**Phạm vi**: lượt này không có thiết bị nên chỉ làm phần web (admin console) và phần backend chạy được
+trên PC. Mọi con số đều lấy từ API thật; không mock, không tạo dữ liệu để ép UI.
+
+### 66.1 Cluster mẫu cho mọi chức năng — be `15319a1`
+
+- `npm run db:bulk` dựng seed chuẩn rồi mở rộng tới `SEED_TARGET_ROWS` (mặc định 5000) trên **33 bảng**
+  liệt kê trong `SAMPLE_TABLES`: danh mục, tài khoản, ví, kỹ năng/sở thích/thích game/ảnh, khung giờ,
+  đơn + lịch sử trạng thái, từ thiện + quyên góp + chi trả, nạp/rút, ledger, escrow, pending credits,
+  đánh giá, báo cáo, history điểm, thông báo, chat, tìm kiếm, feedback, chặn người dùng.
+- Chạy trên cluster **riêng** `.data/pgdata-sample-5000`; cluster dev `.data/pgdata-fresh` không bị đụng.
+  Lượt sinh gần nhất đo **5.804 dòng** (CLI in `rowsBefore`/`rowsAfter`).
+- Số đo lại hôm nay qua `GET /admin/stats` trên chính cluster đó: **94 tài khoản** (36 người chơi, 3 tổ
+  chức từ thiện, 3 quản trị), **185 đơn** (161 SETTLED · 18 ENDED_EARLY · 4 SCHEDULED · 2 CLOSED),
+  4 báo cáo chờ, 7 phản hồi chờ, phí nền tảng 2.469.900đ, escrow đang giữ 550.000đ, quyên góp 1.140.000đ.
+- `reconcileSampleWallets` đặt `availableBalance = tổng ledger − pending chưa release`; `npm run db:audit`
+  đạt **21/21 check**, nên dữ liệu mẫu không phá bất biến tiền.
+- Bài học cũ vẫn áp dụng: **không** mở cùng một cluster PGlite bằng tiến trình thứ hai khi API đang giữ nó
+  (§45 đã ghi lại lần suýt phá dữ liệu).
+
+### 66.2 Một bộ icon duy nhất cho console — admin `5c1ceea`
+
+- Console trộn glyph AntD với chữ 12.5px nên trọng lượng nét lệch nhau. Toàn bộ 13 file chuyển sang
+  **Lucide**, và chỉ đi qua `src/components/Icon.tsx` — shell này pin `size` + `strokeWidth 1.75` và đánh
+  dấu `aria-hidden` vì mọi glyph đều trang trí cạnh nhãn chữ.
+- Sider: Tổng quan `LayoutDashboard`, Đơn thuê `ClipboardList`, Tài khoản `Users`, Chi trả `Banknote`,
+  Sổ tiền `ScrollText`, Từ thiện `HeartHandshake`, Báo cáo `Flag`, Đánh giá `Star`, Phản hồi
+  `MessageSquareText`, Thông báo `Megaphone`, Danh mục `LayoutGrid`, Cấu hình `SlidersHorizontal`,
+  Bảo trì `Wrench`, Nhật ký `ShieldCheck`. Header: `Sun/Moon/Monitor`, `PanelLeftClose/Open`,
+  `ChevronRight`, `ChevronDown`.
+- `designContract.spec.ts` khoá lại: **cấm** `@ant-design/icons` quay lại, và **cấm** import lucide trực
+  tiếp ở file nào khác shell. Đã chứng minh gate đỏ thật bằng cách thêm tạm một file `import { Users }
+  from 'lucide-react'` → test fail đúng mục tiêu, xoá đi → xanh lại.
+
+### 66.3 So sánh hai kỳ bằng dữ liệu thật — admin `5c1ceea`
+
+- `periodBounds(days)` sinh cửa sổ hiện tại cộng cửa sổ **liền trước dài bằng đúng** (kết thúc sớm hơn
+  1 ms để không tính trùng biên). Endpoint `/admin/kpis` vốn đã nhận `from`/`to` nên **không đổi BE**.
+- Chip delta in từ số thật: `+58% so với kỳ trước`, `Gần như không đổi`, `Kỳ trước chưa có (78.000 đ)`,
+  `+0,29 điểm`. **Hoàn tiền tăng bị tô đỏ** (`goodWhenUp = false`) vì đó không phải tin tốt.
+- Head biểu đồ vẽ hai dãy số mà đường nét thực sự mang (đơn tạo mới, hoàn thành) kèm dòng "Kỳ trước: 12"
+  — cố ý **không** lặp lại dấu % của tile để hai card không nói cùng một câu.
+
+### 66.4 Ba khoảng trống đo được trên trang thật — admin `5c1ceea`
+
+1. **Icon rỗng khổng lồ**: rule `.pt-trend-plot svg { position:absolute; inset:0; width:100%; height:100% }`
+   áp cho **mọi** svg con, nên icon của empty state (dùng lại container này) bị kéo thành 208×208. Đổi thành
+   `.pt-trend-plot > svg` và empty state chuyển sang `pt-trend-empty`. Đo lại: **208px → 20px**.
+2. **Giấy trắng dưới card**: `.pt-dash .ant-row > .ant-col > .ant-card { flex: 1 }` kéo mọi card cao bằng
+   hàng nhưng `ant-card-body` không nhận phần thừa → 142px trống. Giờ **chỉ phần tử cuối cột giãn**, body
+   card nhận `flex: 1`, và feed cho các dòng chia đều chiều cao (`.pt-feed`). Đo lại: card "Trong kỳ"
+   **443px → 302px**, note cách đáy đúng 21px (padding), đáy các cột vẫn thẳng hàng.
+3. **Pill đè chữ**: AntD v6 vẽ viên pill bằng `thumb` riêng chạy bằng CSS var; khi animation chưa settle,
+   thumb vẫn mang bản rộng item cũ (đo 127px cho item 78px) nên che mất ký tự đầu item kế. Đã ẩn thumb và
+   tô pill từ `.ant-segmented-item-selected-text` — vì `-item-selected` **không tồn tại** lúc thumb đang
+   hiện (`rc-segmented` gắn class đó theo `!thumbShow`), nếu tô từ class kia thì pill sẽ nhấp nháy.
+   Đo lại: pill **92px = đúng item**, `thumb display: none`.
+- Kèm hai lỗi nhỏ cùng vùng: `averageRating = null` bị hiểu nhầm là "đang tải" nên skeleton nhấp nháy vĩnh
+  viễn → nay là chip "Chưa có đánh giá trong kỳ"; và kỳ trống vẫn vẽ hai tile 0 + khung biểu đồ → nay ẩn
+  head, card gọn lại, empty state có nút **"Diễn biến 7 ngày qua"** chuyển kỳ thật.
+
+### 66.5 Nút chỉ-có-icon phải có tên — admin `3f4f3e8`
+
+- Tour DOM trên `/configs` bắt được nút bút chì `aria-label=null, title=null, text=""`. Quét tiếp cho thấy
+  **7** nút cùng kiểu: bút chì bảng cấu hình, thùng rác bảng game, bút chì + thùng rác bảng thứ hạng,
+  bút chì + thùng rác bảng thể loại.
+- Mỗi nút nay có `aria-label` + `title` tiếng Việt chỉ đúng đối tượng: "Sửa cấu hình", "Xoá game",
+  "Sửa thứ hạng", "Xoá thứ hạng", "Sửa thể loại", "Xoá thể loại".
+- Đo lại bằng DOM sweep: `/configs` và `/catalog` còn **0** nút vô danh. Quét tĩnh toàn `src` cũng **0**.
+  Phần tử icon-only còn lại thuộc AntD (`ant-input-search-btn` mang `role="img" aria-label="search"`, mũi
+  tên phân trang `aria-label="left|right"`) — không phải icon của mình nên giữ nguyên.
+
+### 66.6 Bằng chứng kiểm chứng
+
+- Cổng: admin `tsc -b` + oxlint 0 + **104 vitest** (từ 89; lượt này thêm 4 test xuất CSV) + build; fe `tsc --noEmit` + lint + **22 suites
+  / 166 jest**; be `tsc --noEmit` + eslint + **5 suites / 60 jest**. CI xanh cả ba repo.
+- Render thật (iframe ẩn, cùng phiên admin) ở **2048 / 1440 / 768 / 390**: không tràn ngang ở mọi màn đã
+  tour — Tổng quan, Đăng nhập, /orders + chi tiết đơn, /users + hồ sơ, /money, /withdrawals, /charities
+  (kèm modal "Thêm tổ chức từ thiện", icon `upload` 16px lệch 0px), /catalog (kèm modal "Thêm game"),
+  /configs, /reports, /ratings, /feedback, /broadcast, /maintenance, /audit.
+- Negative control cho hợp đồng mới: phá màu `--dl` → test tương phản đỏ; phá `.pt-icon-spin` → test
+  reduced-motion đỏ; khôi phục bằng đúng md5 ban đầu rồi chạy lại xanh.
+- Chưa chụp được screenshot vì panel Browser của môi trường không có viewport hiển thị; mọi khẳng định ở
+  trên là **số đo hình học DOM thật**, không phải suy luận từ CSS.
+
+### 66.7 Xuất bảng số liệu + ảnh biểu đồ, cung donut bấm được — §49 (admin, chưa commit)
+
+- thêm `src/lib/exportSeries.ts` (logic thuần) + spec 4 test; nút tải gắn trong `extra` của thẻ diễn biến,
+  chỉ hiện khi kỳ đó thật sự có đơn (`hasSeries`).
+- **CSV** — đo trên trang thật, đọc byte gốc của blob:
+  - 7 ngày qua → `don-thue-week.csv`, 248 byte, **7 dòng** (kể cả bucket rỗng), đầu
+    `Thứ Ba, 8/12;2;0;180000`, cuối `Thứ Hai, 14/12;0;0;0`.
+  - 30 ngày qua → `don-thue-month.csv`, **30 dòng**, đầu `Chủ Nhật, 15/11;3;0;590000`.
+  - ba byte đầu là `239 187 191` = BOM UTF-8 thật; dòng tiêu đề có **0** dấu phẩy, 24 dấu `;` = (7+1)×3,
+    tiền để nguyên `1460000` nên Excel vi-VN vẫn hiểu là số. Label chứa `,` ("Thứ Hai, 5/12") KHÔNG bọc
+    nháy, label chứa `;` hoặc `"` thì bọc và nhân đôi nháy (test).
+  - bẫy khi kiểm: `blob.text()`/`TextDecoder` tự cắt BOM nên phép đo đầu tiên báo `bom:false`; bằng chứng
+    ở đây là `Uint8Array`, không phải chuỗi đã giải mã.
+- **Ảnh** — cùng trang: blob `image/png` 190.720 byte, `createImageBitmap` đo **2249×416** (= hộp chart
+  thật ×2), tải về tên `don-thue-week.png`. SVG chỉ là đường lui khi trình duyệt không raster hoá được.
+- **Negative control**: chọn "Hôm nay" (dữ liệu mẫu chưa có đơn hôm nay) → thẻ chuyển sang trạng thái rỗng
+  và **cả hai nút tải biến mất** — không có nút xuất ra file rỗng.
+- **Donut** — `onSegmentClick` biến mỗi cung thành `role="button"` + `tabIndex=0`, Enter/Space thật. Đo:
+  Enter trên cung `Kết thúc sớm: 18 đơn` → `/orders?status=ENDED_EARLY`, bảng hiện select "Kết thúc sớm",
+  **18 dòng**, tổng "18 đơn thuê" — số trên cung khớp số trang đích.
+- Cổng lượt này: `tsc -b` 0 lỗi, oxlint **0/0 trên 66 file**, **104/104 vitest**, `vite build` OK. Quét
+  bundle thật: 5 chuỗi mới (`don-thue-`, hai nhãn nút, `Doanh thu (VND)`, `data-export`) đều có; negative
+  control — tên hàm nguồn `seriesToCsv`/`exportChartImage` và nhãn "Xuất file" **không** có, chứng tỏ grep
+  không khớp lan man.
+
+### 66.8 Phép kiểm "query không dùng tx" thành test tĩnh — §45 (be, chưa commit)
+
+- script cũ đếm brace dương giả vì nó coi mọi định danh có động từ `query` là câu lệnh — kể cả cột
+  `searchHistory.query`. Thay bằng AST qua `typescript` (đã có trong devDependencies): handle của giao dịch
+  là **đúng tham số của callback**, nên cột và câu lệnh không lẫn được.
+- `src/db/transaction-hygiene.spec.ts` quét `src/**/*.ts` (trừ `.spec.ts` và `migrations/`) và khoá 3 luật:
+  1. trong thân tx không có câu lệnh nào trên `db` / `this.db`;
+  2. trong thân tx không gọi `this.bànPhươngThứcDùngDb()` cùng class;
+  3. trong thân tx không gọi `this.dịchVụKhác.bànDùngDb()` — tra theo tên property bỏ suffix `Service`.
+- Số đo trên code thật: **138 file**, **44 thân transaction**, cả ba luật **0 vi phạm** — tức đây là hợp đồng
+  mới, không phải giấy thông hành cho nợ cũ.
+- Test tự chứng minh nó không mù: một fixture cố tình vi phạm phải bị bắt **đúng dòng** (13/14/15) cho cả
+  ba dạng, và fixture sạch phải cho `txBodies = 2` nhưng 0 finding. Nếu ai đó đổi tên `.transaction(`, luật
+  vẫn đỏ vì sàn `txBodies >= 30` chết trước.
+- Chứng minh cổng đỏ bằng code thật (không chỉ fixture): chèn `await this.db.select().from(ledgerEntries);`
+  vào thân tx ở `wallet.service.ts:407` → `runs no statement on the pool inside a transaction body` **đỏ**,
+  5 test còn lại vẫn xanh; gỡ ra, md5 `f6e165cc0838fcbc63c53e6f555f6d21` khớp bản gốc, chạy lại **xanh**.
+- Cổng: be `tsc --noEmit` exit 0 (0 byte output), eslint file mới exit 0, jest **6 suites / 66 tests** (từ
+  5/60). `rm tx-probe.scratch.mjs` — không để lại script tạm.
+
+### 66.9 Còn để ngỏ sau lượt này
+
+| Việc | Vì sao chưa làm |
+| --- | --- |
+| §59 thẻ KPI "Đơn thuê" trộn số toàn thời gian với sparkline theo kỳ | cách sạch là cho `/admin/stats` nhận `from`/`to` — đổi hành vi API, cần bạn duyệt |
+| §61 4 rule `.ant-menu` còn trong text CSSOM | tắt hẳn phải hạ token motion Menu → mất fade hover, chờ bạn chọn |
+| §46.7 xoá byte khi user xoá ảnh, rate limit `POST /uploads`, quota theo user, thumbnail | cần quyết định chiến lược lưu (local vs S3 lifecycle) |
+| #128, checklist bàn phím Android 5 màn, motion native, `predictiveBackGestureEnabled`, nhóm G (§42) | **cần thiết bị** — điện thoại đang không khả dụng |
+| Nâng Expo 58.0.19 → 58.0.23 | nâng xong bắt buộc test lại trên máy, nên hoãn cùng nhóm trên |
