@@ -4520,10 +4520,67 @@ trên PC. Mọi con số đều lấy từ API thật; không mock, không tạo
   be `tsc --noEmit` exit 0 (0 byte) · eslint `src` + `test` exit 0 · **6 suites / 66 jest** ·
   **11 suites / 97 e2e**. `openapi.json` không đổi vì lượt này không thêm Swagger decorator nào.
 
-### 66.10 Còn để ngỏ sau lượt này
+### 66.10 Thumbnail bằng `sharp` và quota theo dung lượng — nốt của §46.7 (be + fe + admin, chưa commit)
+
+**Quyết định chốt bằng câu hỏi "server nào chạy pipeline này?"**: Docker runtime là
+`node:22-bookworm-slim` (glibc), và lockfile sau khi cài `sharp@0.35.6` khai đủ
+`@img/sharp-linux-x64` + `@img/sharp-libvips-linux-x64` (grep trực tiếp `package-lock.json`), nên native dep
+vào được container mà không cần build tool. `sharp` nằm ở `dependencies`, không phải `devDependencies`,
+nên sống qua `npm prune --omit=dev`.
+
+**Lưới copy (be)**
+
+- `LocalImageStorage.saveImage` re-encode WebP quality 80, cạnh dài **320px**, `fit: inside`,
+  `withoutEnlargement`. Trả `thumbnailUrl` + `thumbnailSize` trong `StoredImage` / `UploadView`.
+- Ba trường hợp **không** tạo copy, mỗi cái một lý do: GIF (flatten là phá animation), ảnh đã nằm trong box,
+  và webp to hơn bản gốc (không bao giờ lưu bản đắt hơn). Lỗi encoder → `logger.warn` + copy null:
+  **bản gốc là tài sản, copy chỉ là tối ưu**, nên thumbnail hỏng không được biến upload đang chạy thành 500.
+- `deleteImage` xoá **cả** `<stem>-thumb.webp`; `KEY_PATTERN` nhận thêm đuôi `-thumb` và vẫn chặn traversal.
+- Driver có thêm `byteLength(url)` và `thumbnailUrlFor(url)` — server tự đo byte thay vì tin client.
+
+**Migration + quota (be)**
+
+- `0010_image_size_and_thumb.sql` — đúng hai dòng, chỉ thêm cột: `user_images.thumb_url text` và
+  `user_images.size integer DEFAULT 0 NOT NULL`. Không drop, không rewrite. Đổi tên file từ tag sinh tự động
+  và sửa `meta/_journal.json` theo, vì tag phải khớp tên file.
+- `POST /users/me/images` cộng byte: `MAX_USER_STORE_MB` mặc định **50** (= trần 10 ảnh × 5 MB), test env đặt
+  **2** để chạm được ngay. Vượt → `422 storage_quota_exceeded`, `details` có
+  `usedBytes`/`incomingBytes`/`maxBytes`.
+- Dòng cũ `size = 0` được đo lại và **tự sửa** trên write path, nên tài khoản cũ không thoát trần.
+- URL ngoài (CDN, Google) không tốn byte của mình nên **không** bị tính — và cũng không bị xoá.
+
+**Dùng thật, không chỉ sinh ra (fe)**
+
+- `UserImage.thumbUrl` → `ImageModel.thumbLink` (ba mapper: `v2/mappers.ts` ×2 + `users.ts` legacy), resolve
+  qua `resolveAssetUrl` như URL gốc.
+- Lưới ảnh `Hồ sơ` và `player/[id]` vẽ `thumbLink ?? imageLink`; **lightbox vẫn dùng `imageLink`** — thu nhỏ
+  để tiết kiệm cho ô vuông, không phải để hạ chất lượng ảnh xem full.
+
+**Số đo**
+
+- e2e `test/uploads.e2e-spec.ts` **19/19**: PNG nhiễu 520×520 → copy `-thumb.webp` khớp khuôn UUID,
+  `thumbnailSize < size`, GET ra `image/webp` đúng số byte, `sharp(webp).metadata()` đo cạnh dài **≤ 320**;
+  ảnh 1×1 → `thumbnailUrl: null`; chạm trần 2 MB → 422 đúng code và `maxBytes`; URL CDN không bị tính;
+  row `size = 0` chèn tay được đo lại thành `PNG.length`.
+- Server thật (`start:prod` trên cluster mẫu, upload từ trình duyệt): 900×700 PNG **488.328 byte** → copy
+  **21.666 byte** `image/webp`, `createImageBitmap` đo **320×249** — grid rẻ đi **95,6%**.
+- Full e2e **11 suites / 102 test** (từ 97), unit **6/66**, `tsc --noEmit` 0, eslint 0; `npm run
+  openapi:export` thêm đúng `thumbnailUrl`/`thumbnailSize`/`thumbUrl` (20 dòng diff, không xoá field nào);
+  orval regenerate cả admin lẫn fe — admin lấy luôn phần client đang thiếu (`endpoints/uploads`,
+  `uploadView`, `settledAmount`/`refundedAmount` trên `OrderView`); admin `tsc -b` + **105 vitest** xanh,
+  fe `tsc --noEmit` 0 + **22 suites / 166 jest** xanh.
+- Control dương cho test quota: trần 2 MB mà client khai size gian thì vẫn phải chặn — vì byte lấy từ
+  `byteLength` của driver, không từ request. Control âm: ảnh nhỏ không sinh copy, nên không có file mồ côi.
+- CI docker job thêm step **"Re-size a picture inside the runtime image"**: `docker exec` vào chính image
+  production, chạy đúng chuỗi create → resize → webp → metadata, fail nếu `format !== webp` hoặc
+  `width !== 320`. Đây là thứ duy nhất trong vòng này tôi không thể kiểm trên máy (máy không có Docker), và
+  native module đúng là kiểu bug chạy ở runner Windows rồi chết trong container.
+
+### 66.11 Còn để ngỏ sau lượt này
 
 | Việc | Vì sao chưa làm |
 | --- | --- |
-| §46.7 còn lại: thumbnail phía server, quota theo dung lượng trên `user_images` | cần bạn duyệt thêm native dep `sharp`, và cần migration cột `size` |
+| Admin vẫn tải nguyên file cho ảnh game/logo — thumbnail đã có ở API nhưng console chưa dùng | thêm một cột `thumb_url` cho từng bảng mới dùng được; chưa làm vì cần quyết định có lưu bản nhỏ cho catalog hay không |
+| `db:audit` chưa kiểm "row trỏ tới file không còn trên đĩa" | đúng ra nên có, nhưng cần chạy trên bản production thật chứ không phải DB mẫu |
 | #128, checklist bàn phím Android 5 màn, motion native, `predictiveBackGestureEnabled`, nhóm G (§42) | **cần thiết bị** — điện thoại đang không khả dụng |
 | Nâng Expo 58.0.19 → 58.0.23 | nâng xong bắt buộc test lại trên máy, nên hoãn cùng nhóm trên |
