@@ -4419,7 +4419,7 @@ trên PC. Mọi con số đều lấy từ API thật; không mock, không tạo
 - Chưa chụp được screenshot vì panel Browser của môi trường không có viewport hiển thị; mọi khẳng định ở
   trên là **số đo hình học DOM thật**, không phải suy luận từ CSS.
 
-### 66.7 Xuất bảng số liệu + ảnh biểu đồ, cung donut bấm được — §49 (admin, chưa commit)
+### 66.7 Xuất bảng số liệu + ảnh biểu đồ, cung donut bấm được — §49 (admin `0d81f65`)
 
 - thêm `src/lib/exportSeries.ts` (logic thuần) + spec 4 test; nút tải gắn trong `extra` của thẻ diễn biến,
   chỉ hiện khi kỳ đó thật sự có đơn (`hasSeries`).
@@ -4444,7 +4444,7 @@ trên PC. Mọi con số đều lấy từ API thật; không mock, không tạo
   control — tên hàm nguồn `seriesToCsv`/`exportChartImage` và nhãn "Xuất file" **không** có, chứng tỏ grep
   không khớp lan man.
 
-### 66.8 Phép kiểm "query không dùng tx" thành test tĩnh — §45 (be, chưa commit)
+### 66.8 Phép kiểm "query không dùng tx" thành test tĩnh — §45 (be `8239a20`)
 
 - script cũ đếm brace dương giả vì nó coi mọi định danh có động từ `query` là câu lệnh — kể cả cột
   `searchHistory.query`. Thay bằng AST qua `typescript` (đã có trong devDependencies): handle của giao dịch
@@ -4464,12 +4464,66 @@ trên PC. Mọi con số đều lấy từ API thật; không mock, không tạo
 - Cổng: be `tsc --noEmit` exit 0 (0 byte output), eslint file mới exit 0, jest **6 suites / 66 tests** (từ
   5/60). `rm tx-probe.scratch.mjs` — không để lại script tạm.
 
-### 66.9 Còn để ngỏ sau lượt này
+### 66.9 Ba mục chờ duyệt, chốt bằng số đo — §59 · §61 · §46.7 (chưa commit)
+
+**§59 — thẻ KPI "Đơn thuê": không phải việc của API.**
+
+- Đo trước: thẻ vẽ `stats.orders.total` = **185** (toàn thời gian) cạnh sparkline bucket theo kỳ — hai số
+  không cùng phạm vi, đúng như §59 ghi.
+- Phát hiện làm mất hẳn vế "đổi hành vi API": dashboard **đã** gọi `/admin/kpis?from&to` cho thẻ "Trong kỳ",
+  nên số theo kỳ (`kpis.orders.created`) đang nằm sẵn trong trang, chỉ là thẻ KPI không đọc nó. Sửa thành
+  một dòng, không đụng endpoint, không migration, không regenerate client.
+- Trang thật sau sửa: `ĐƠN THUÊ · 7 NGÀY QUA` = **16**, và chính `/admin/kpis?from=…&to=…` cũng trả
+  `orders.created = 16`; đổi kỳ → **72** (30 ngày) và **0** (Hôm nay, kèm thẻ diễn biến rỗng). Số toàn thời
+  gian không mất: xuống dòng phụ có nhãn phạm vi — "185 tất cả · 2 đang chạy".
+- Lý do không thêm `from`/`to` cho `/admin/stats` dù đã duyệt: ô đó trộn **tồn kho** (hàng chờ, escrow,
+  tổng user) với **dòng chảy**; cho nó nhận cửa sổ là đổi nghĩa mọi chỗ đang dùng chung, để lấy một số mà
+  endpoint khác đã trả đúng.
+
+**§61 — 4 rule `.ant-menu` nằm trong text CSSOM: chốt là KHÔNG tắt motion.**
+
+- Dump CSSOM thật: **12** rule có transition thuộc tính layout, **9** selector `.ant-menu*`, còn lại là
+  `.ant-motion-collapse`, `.ant-btn-loading-icon`, `.ant-segmented-thumb`.
+- Nhưng node thật được render thì khác: `.pt-nav.ant-menu` computed `transition: none`;
+  `.pt-nav .ant-menu-item` computed **`border-color, background-color` @0.3s** — paint thuần, không reflow;
+  `.pt-nav .ant-menu-submenu` = **0 node** và `.ant-menu-submenu-popup` = **0 node**, nên các rule popup
+  chưa từng gặp phần tử nào. `title-content` cũng `none` rồi.
+- Điểm kỹ thuật quyết định: rule của AntD ghi thời lượng bằng `var(--ant-motion-duration-slow)`, nên hạ
+  token motion chỉ đổi **giá trị của biến**, chuỗi text vẫn y nguyên. Cái duy nhất xoá được text là tắt
+  hẳn motion — đổi một fade hover đang có thật lấy một cảnh báo đọc từ text. Hiện trạng được khoá bằng
+  test thay vì giữ lời hứa miệng: thêm `snaps the sider instead of animating its width` trong
+  `designContract.spec.ts`, chốt 4 selector của khối `transition: none`.
+- Chứng minh test đó đỏ: xoá selector `ul.pt-nav.ant-menu .ant-menu-title-content,` khỏi `index.css` →
+  suite fail (exit 1); khôi phục bằng `git checkout` → 40/40 xanh, nội dung khớp HEAD từng byte (khác nhau
+  chỉ là CRLF do git normalize).
+
+**§46.7 — byte ảnh mồ côi và nhịp upload.**
+
+- Câu hỏi "local hay S3" tự trả lời khi nhìn driver: hiện chỉ có `LocalImageStorage` ghi vào
+  `UPLOAD_DIR`, nên xử lý tại chỗ, không đợi chiến lược lưu.
+- Hợp đồng mới `ImageStorage.deleteImage(url)`: URL do driver khác sinh (avatar Google) **không phải lỗi**
+  và không xoá gì; object đã mất được tính là thành công vì dòng DB đã xoá xong.
+- Hai chốt chống traversal, cả hai đều cần vì `url` là thứ user ghi được qua `PATCH /users/me`: key phải
+  khớp đúng khuôn `YYYY-MM/<uuid>.<jpg|png|gif|webp>`, và đường dẫn resolve xong vẫn phải nằm trong
+  `rootDir`.
+- Chốt thứ ba là **nguồn tham chiếu**: chỉ giải phóng byte khi không còn dòng nào khác cùng URL (ảnh gallery
+  được gán luôn làm avatar). Thiếu chốt này thì xoá ảnh làm trống avatar của chính user.
+- `POST /uploads` có hạn mức riêng **20 lần/phút** cho một client; global 120/phút vốn tính cho đọc.
+- e2e `test/uploads.e2e-spec.ts`: 14/14 xanh, gồm 4 case mới — xoá ảnh thì byte biến mất + GET 404; còn
+  dòng khác trỏ tới thì giữ nguyên; avatar bị thay thì byte cũ được giải phóng; URL ngoài không bị đụng.
+  Negative control: tắt đúng 1 dòng `await this.releaseLocalImage(...)` → **đúng 1** test đỏ, các test khác
+  vẫn xanh; restore md5 `8141a45dd95a5221d21a0308039193fc` khớp bản gốc, xanh lại.
+- **Vẫn để ngỏ, cần bạn chọn**: thumbnail phía server (thêm native dep `sharp` vào image Docker) và quota
+  **theo dung lượng** — `user_images` không có cột `size` nên muốn tính byte theo user phải migration.
+
+- Cổng của cả ba mục: admin `tsc -b` 0 · oxlint **0/0 trên 66 file** · **105/105 vitest** · `vite build` OK;
+  be `tsc --noEmit` exit 0 (0 byte) · eslint `src` + `test` exit 0 · **6 suites / 66 jest** ·
+  **11 suites / 97 e2e**. `openapi.json` không đổi vì lượt này không thêm Swagger decorator nào.
+
+### 66.10 Còn để ngỏ sau lượt này
 
 | Việc | Vì sao chưa làm |
 | --- | --- |
-| §59 thẻ KPI "Đơn thuê" trộn số toàn thời gian với sparkline theo kỳ | cách sạch là cho `/admin/stats` nhận `from`/`to` — đổi hành vi API, cần bạn duyệt |
-| §61 4 rule `.ant-menu` còn trong text CSSOM | tắt hẳn phải hạ token motion Menu → mất fade hover, chờ bạn chọn |
-| §46.7 xoá byte khi user xoá ảnh, rate limit `POST /uploads`, quota theo user, thumbnail | cần quyết định chiến lược lưu (local vs S3 lifecycle) |
+| §46.7 còn lại: thumbnail phía server, quota theo dung lượng trên `user_images` | cần bạn duyệt thêm native dep `sharp`, và cần migration cột `size` |
 | #128, checklist bàn phím Android 5 màn, motion native, `predictiveBackGestureEnabled`, nhóm G (§42) | **cần thiết bị** — điện thoại đang không khả dụng |
 | Nâng Expo 58.0.19 → 58.0.23 | nâng xong bắt buộc test lại trên máy, nên hoãn cùng nhóm trên |
