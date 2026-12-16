@@ -4578,9 +4578,61 @@ nên sống qua `npm prune --omit=dev`.
 
 ### 66.11 Còn để ngỏ sau lượt này
 
+Bốn hàng dưới đây là snapshot lúc viết; ba hàng đầu đã đóng ở §66.12, hàng Expo vẫn còn.
+
 | Việc | Vì sao chưa làm |
 | --- | --- |
-| Admin vẫn tải nguyên file cho ảnh game/logo — thumbnail đã có ở API nhưng console chưa dùng | thêm một cột `thumb_url` cho từng bảng mới dùng được; chưa làm vì cần quyết định có lưu bản nhỏ cho catalog hay không |
-| `db:audit` chưa kiểm "row trỏ tới file không còn trên đĩa" | đúng ra nên có, nhưng cần chạy trên bản production thật chứ không phải DB mẫu |
+| ~~Admin vẫn tải nguyên file cho ảnh game/logo~~ | **đóng ở §66.12** — và mô tả cũ sai: bảng `games` không có cột ảnh nào (`src/db/schema/catalog.ts`), nên đích thật là `users.avatar_url` / `charities.avatar_url` |
+| ~~`db:audit` chưa kiểm "row trỏ tới file không còn trên đĩa"~~ | **đóng ở §66.12** — chiều ngược (file không row) cũng có, dạng WARN |
 | #128, checklist bàn phím Android 5 màn, motion native, `predictiveBackGestureEnabled`, nhóm G (§42) | **cần thiết bị** — điện thoại đang không khả dụng |
-| Nâng Expo 58.0.19 → 58.0.23 | nâng xong bắt buộc test lại trên máy, nên hoãn cùng nhóm trên |
+| Nâng Expo 58.0.19 → **58.1.3** (`npm view expo version`, đo lại lượt này — con số 58.0.23 trong bản cũ là sai) | nâng xong bắt buộc test lại trên máy, nên hoãn cùng nhóm trên |
+
+### 66.12 Thumbnails cho avatar, quét trạng thái rỗng RN, `db:audit` bắt ảnh chết, màu nhấn admin — 4/5 backlog
+
+| # | Việc | Số đo |
+| --- | --- | --- |
+| 1 | API trả bản copy cho avatar/logo/tác giả đánh giá/tên trong report/người quyên; admin + RN dùng bản đó | migration `0011_avatar_thumb.sql`; 6 schema có `avatarThumbUrl` trong `openapi.json`; `npm run db:thumbs` đo trên DB thật: 2 ảnh gallery 661.353 → 28.542 B và 1.614.885 → 4.224 B (95,7% / 99,7%), cả hai `webp 320×…`; chạy lần hai ra `made: 0` (idempotent) |
+| 2 | 8 màn RN thiếu nhánh rỗng/lỗi | `update-hobbies` (ListEmpty), `favorite-games` (lỗi `favoritesQuery` + EmptyState thay chữ "Chưa có dữ liệu"), `filter` (grid game rỗng), `player/[id]` (giờ online rỗng, đặt *sau* `isLoading`), `manage-hiring` (loading + lỗi + rỗng), `PlayerDashboard` (2 section luôn render + khối đánh giá đủ 3 trạng thái), `history/[orderId]` (card tiến trình không còn biến mất khi query lỗi). Gate: `src/lib/__tests__/renderStates.spec.ts` — bơm lỗi trở lại (`xóa error={liveQuery.isError…}`) chuyển đỏ, khôi phục → xanh; file khôi phục `diff` bằng bản gốc |
+| 3 | `db:audit` soi ảnh trên đĩa | `every stored /uploads picture exists on disk` (17 local refs / 1 external / 0 missing) + `every unmeasured picture still has bytes to measure` + WARN quét file mồ côi (5 file / 515.432 B — đúng là ảnh upload rồi bỏ màn, không phải bug). Trước đó chính check này báo nhầm: nó chưa biết 2 cột `avatar_thumb_url` mới, nay đã thêm vào union |
+| 4 | Đổi theme nóng trên RN | **không làm nửa vời** — đo: 85 file dùng `StyleSheet.create`, 84 file import `colors`; `src/theme/colors.ts:143-145` chốt `scheme`/`colors` ngay lúc import; `addChangeListener` và `useColorScheme` xuất hiện **0** lần. Đổi nóng thật = chuyển cả 84 file sang palette từ hook, tức là migration xuyên app, và làm một nửa thì app lẫn lộn hai giao diện. Cần quyết định riêng + thiết bị để kiểm chứng trên máy. |
+| 5 | Admin chọn màu nhấn khác tím | `src/accent.ts` 6 bảng màu (Tím giữ nguyên từng hex đang ship), `buildTheme(mode, accent)`, 13 custom property `--pt-*`; `index.css` không còn literal tím nào ngoài khối fallback `:root` và tone trạng thái `purple` (dữ liệu, không phải giao diện — kiểm bằng test dòng). Chọn `Xanh lá` ngay trên console: `--pt-accent` `#15794E`, `--pt-accent-rgb` `21, 121, 78`, `--pt-grad-1` `#16403E`, menu selected `rgb(18,104,67)`, `localStorage.pt_admin_accent=green`; reload vẫn đúng; xóa key → về đúng `#5B51D8` / `#EFECFF` / `#473EB0` |
+
+Cửa sổ đo lại: `npx vitest run` admin **136 test / 9 file** (trước 110), `tsc -b` 0, `oxlint` 0, `npm run build`
+thành công. BE: 66 unit + 107 e2e + `tsc` + `eslint src test scripts` đều 0. RN: 179 test / 23 suite, `tsc`
+0, `expo lint` 0.
+
+Bẫy đo được khi verify §66.12.5: tab ẩn đóng băng transition 0.15s của menu, nên `backgroundColor`
+đọc ra màu của accent *cũ* dù cả `--pt-accent-tint` lẫn `--ant-menu-item-selected-bg` đã là màu mới. Inject
+`transition: none` rồi đo lại → `rgb(21,51,65)` khớp chính xác. Không phải bug production; đừng chữa bằng
+CSS override chỉ vì một phép đo trên tab ẩn.
+
+### 66.13 Nhóm A: audit bám nguồn, counter dẫn xuất, 429 có chủ, ảnh mồ côi bị quét — (be + fe, chưa commit)
+
+| # | Việc | Số đo |
+| --- | --- | --- |
+| A1a | `db:audit` là bản chép tay của schema → chính nó báo nhầm | `src/db/sample-data-contract.spec.ts` (5 test) giữ các tuple trạng thái và danh sách route trong `scripts/audit-demo-data.mjs` bám theo `ORDER_STATUS_GROUPS` và các xấp `referenceUrl:` trong `src/modules/**`. Chứng minh không rỗng hai lần: xóa `'/charity/me/withdrawals'` → đỏ; thu hẹp `('SCHEDULED','LIVE','DISPUTED')` xuống `('SCHEDULED','LIVE')` → đỏ; khôi phục thì file `diff` bằng bản gốc |
+| A1b | Bộ đếm on profile lệch với bảng thật | `src/db/recompute-stats.ts` dẫn xuất `ratingSum … rankingPoints` đúng cách `StatsService` làm, `npm run db:stats` chạy trên `.data/pgdata-fresh`: **2 row sửa** → check `player counters on the profile match the tables behind them` **FAIL → PASS**; chạy lần hai **0 row** (hội tụ). `db:seed` và `db:bulk` gọi luôn hàm này nên cluster mới sinh ra không còn lệch |
+| A1c | 14 ngày trống trên biểu đồ phiên | **đã đóng cùng lượt, sau khi người dùng duyệt xóa cluster**. Cơ chế thật khác mô tả ban đầu: `db:bulk` không TRUNCATE gì cả — `ensureDemoHistory` từ chối chạy khi đã có đơn (`src/db/demo-history.ts:129-130`), nên phải `npm run db:reset` (xóa thư mục `.data/pgdata-fresh`) rồi dựng lại. Đã copy cluster sang `.data/pgdata-fresh.bak-20261216` trước (32.158.298 B, kiểm bằng tổng byte source = backup). Kết quả: `rowsAfter 5804`, `db:stats` sửa 3 row ngay trong lần dựng, `db:avatars` gắn ảnh cho 94 user + 3 charity (còn 0 người không có ảnh), `db:audit` **All checks passed — 22/22**, trong đó `the session chart has a bar for every day of the last fortnight` và `player counters…` đều PASS |
+| A2 | 429 của cổng upload không có trong tài liệu | `@ApiResponse({ status: 429 })` trên `POST /uploads`, mô tả nêu rõ ngưỡng `UPLOADS_PER_MINUTE` riêng vì mỗi phần được accept đều buffer rồi ghi đĩa. `openapi.json` chỉ diff đúng khối đó (+ các trường `avatarThumbUrl` của §66.12); orval admin chạy lại, không sinh model mới vì 429 không có schema. Đáp số đã được `test/uploads-throttle.e2e-spec.ts` chứng minh trước khi tài liệu dám nói |
+| A3 | File upload không row nào tham chiếu, tính vào quota của chủ họ | Hợp đồng storage thêm `listObjects()` (chỉ trả key đúng hình `saveImage` từng ghi, nên `uploads/seed/` và mọi đường do client đặt tên không bao giờ xuất hiện) và `deleteObject(key)` (bản tách riêng của `deleteImage`, vì ảnh gốc và bản `-thumb` có thể do hai row khác nhau tham chiếu). `OrphanSweepService` dọn file không row nào gọi tên và già hơn `ORPHAN_UPLOAD_TTL_HOURS` (24h; `0` = tắt), chạy mỗi `ORPHAN_SWEEP_MINUTES` trong job tick. Bằng chứng trên máy thật: API dev vừa log `orphan uploads: deleted 5 file(s), freed 515432 bytes` — đúng 5 file/515.432 B mà `db:audit` WARN ở §66.12.3; chạy audit lại → **WARN 0** còn 4 file được tham chiếu vẫn nguyên, `17 local refs / 0 missing` không đổi. Lần thứ hai, sau khi cluster dựng lại (§66.13 A1c), đúng 30 s sau khi boot API log `deleted 4 file(s), freed 2309004 bytes` — khớp từng byte với 2 ảnh gallery của cluster cũ (`661.353 + 28.542 + 1.614.885 + 4.224`) mà không row nào còn gọi tên; bản copy giữ ở `.data/orphaned-uploads-20261216/` trước khi quét |
+| A4 | Trang picker mở ra một khoảng trắng | `SelectField` nhận `emptyText` (mặc định "Chưa có lựa chọn nào") và render nó qua `ListEmptyComponent`, khóa bằng `renderStates.spec.ts`. Đo lại 5 chỗ gọi: 3 là hằng tĩnh (`PROVINCE_OPTIONS`, `CITY_OPTIONS`, `TYPE_OPTIONS`), `update-skills.tsx:227` đã chặn bằng `options.length > 0`, còn slot của `send-hiring-request` không thể rỗng vì `slots.ts:84` bỏ ngày không có slot — tức đây là chốt an toàn cho người gọi sau, không phải bug đang hiển thị |
+
+Cửa sổ gate: BE **71 unit / 7 suite** + **114 e2e / 13 suite** (thêm `test/orphan-uploads.e2e-spec.ts` 4 test),
+`npx tsc --noEmit` 0, `npx eslint src test scripts` 0. RN **180 test / 23 suite**, `tsc` 0, `expo lint` 0.
+Admin không bị chạm ở lượt này (136 test của §66.12 giữ nguyên).
+
+Hai bẫy tự mắc khi verify, đều là kiểu "xanh giả":
+
+- `db:audit` đọc một **snapshot của cluster đang chạy**, nên nó có thể bắt giữa chừng một lần đổi trạng thái:
+  ngay sau khi dựng lại, lần chạy đầu in `1 check(s) failed` ở `an open request still has time to be answered`,
+  chạy lại thì PASS và số đơn chuyển `PROPOSED=2 → PROPOSED=1 CLOSED=1` — tức lịch hạn trả lời đã qua và
+  scheduler đóng nó trong 30 s tiếp theo, không phải dữ liệu hỏng. Đã ghi chú thẳng vào check trong
+  `scripts/audit-demo-data.mjs`: muốn một lát cắt nhất quán thì dừng API trước khi audit.
+
+- Phép thử negative cho sweep: chạy lại suite với `ORPHAN_UPLOAD_TTL_HOURS=100000` → 3/4 test **đỏ**, tức các
+  assert "file vẫn còn" chỉ có nghĩa vì có một control đối chứng chắc chắn bị xóa. Một test chỉ khẳng định
+  "còn nguyên" thì phải gieo kèm một file đúng-shape đã già để chứng minh vòng quét thật sự chạy.
+- Non-vacuity của test nguồn RN: mutation đầu tiên đổi `ListEmptyComponent=` thành `ListEmptyComponentDISABLED=`
+  vẫn xanh, vì needle `ListEmptyComponent` khớp cả chuỗi prefix. Phải đổi hẳn tên (`SheetEmptySlotUnused=`)
+  thì test mới đỏ — assertion kiểu `toContain` trên mã nguồn dễ tự chiều như vậy.
+
